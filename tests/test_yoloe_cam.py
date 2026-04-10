@@ -87,14 +87,13 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--cam-host", default="192.168.1.26")
     parser.add_argument("--cam-port", type=int, default=50051)
-    parser.add_argument("--yoloe-host", default="192.168.1.24")
-    parser.add_argument("--yoloe-port", type=int, default=40001)
+    parser.add_argument("--server", default="192.168.1.24:50051")
     parser.add_argument("--score-threshold", type=float, default=0.25)
     args = parser.parse_args()
     asyncio.run(
         run(
             f"{args.cam_host}:{args.cam_port}",
-            f"{args.yoloe_host}:{args.yoloe_port}",
+            args.server,
             args.score_threshold,
         )
     )
