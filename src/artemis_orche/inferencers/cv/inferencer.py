@@ -170,9 +170,22 @@ async def run_video_detector_demo(
     track = VideoFileTrack(video_path)
     latest: pb2.StreamDetectionsReply | None = None
     lock = threading.Lock()
+    display_fps_text = "Display FPS: --.-"
+    display_counter = 0
+    display_window_start = time.perf_counter()
+    detection_fps_text = "Detection FPS: --.-"
+    detection_counter = 0
+    detection_window_start = time.perf_counter()
 
     def on_detection(reply: pb2.StreamDetectionsReply) -> None:
-        nonlocal latest
+        nonlocal latest, detection_counter, detection_fps_text, detection_window_start
+        detection_counter += 1
+        now = time.perf_counter()
+        elapsed = now - detection_window_start
+        if elapsed >= 1.0:
+            detection_fps_text = f"Detection FPS: {detection_counter / elapsed:.1f}"
+            detection_counter = 0
+            detection_window_start = now
         with lock:
             latest = reply
 
@@ -184,6 +197,13 @@ async def run_video_detector_demo(
             except queue.Empty:
                 image = None
             if image is not None:
+                display_counter += 1
+                now = time.perf_counter()
+                elapsed = now - display_window_start
+                if elapsed >= 1.0:
+                    display_fps_text = f"Display FPS: {display_counter / elapsed:.1f}"
+                    display_counter = 0
+                    display_window_start = now
                 with lock:
                     reply = latest
                 if reply:
@@ -192,7 +212,22 @@ async def run_video_detector_demo(
                             box = det.geometry.box
                             x1, y1, x2, y2 = map(int, [box.x_min, box.y_min, box.x_max, box.y_max])
                             cv2.rectangle(image, (x1, y1), (x2, y2), (0, 0, 255), 2)
-                            cv2.putText(image, f"{det.class_name} {det.score:.3f}", (x1, max(20, y1 - 8)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 1)
+                            anchor = (x1, max(20, y1 - 8))
+                        elif det.geometry.HasField("point"):
+                            px, py = int(det.geometry.point.x), int(det.geometry.point.y)
+                            cv2.circle(image, (px, py), 8, (0, 0, 255), -1)
+                            cv2.circle(image, (px, py), 10, (255, 255, 255), 2)
+                            anchor = (px + 12, max(20, py - 8))
+                        elif det.geometry.HasField("circle"):
+                            cx, cy = int(det.geometry.circle.center.x), int(det.geometry.circle.center.y)
+                            radius = max(1, int(det.geometry.circle.radius))
+                            cv2.circle(image, (cx, cy), radius, (0, 0, 255), 2)
+                            anchor = (cx + radius + 8, max(20, cy - 8))
+                        else:
+                            continue
+                        cv2.putText(image, f"{det.class_name} {det.score:.3f}", anchor, cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 1)
+                cv2.putText(image, display_fps_text, (12, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 0), 2)
+                cv2.putText(image, detection_fps_text, (12, 56), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2)
                 cv2.imshow(title, image)
             if cv2.waitKey(1) & 0xFF == ord("q"):
                 stop_event.set()
