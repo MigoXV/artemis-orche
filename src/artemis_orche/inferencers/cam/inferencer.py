@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import inspect
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -96,10 +97,13 @@ async def run_cam_receiver(
         signal_call = stub.Signal(_writer(outgoing))
         pc = RTCPeerConnection()
 
+        pc.addTransceiver("video", direction="recvonly")
+
         @pc.on("icecandidate")
         def on_icecandidate(candidate: RTCIceCandidate | None) -> None:
-            message = pb2.SignalMessage(end_of_candidates=True) if candidate is None else _candidate_message(candidate)
-            asyncio.create_task(outgoing.put(message))
+            if candidate is None:
+                return
+            asyncio.create_task(outgoing.put(_candidate_message(candidate)))
 
         @pc.on("track")
         def on_track(track: Any) -> None:
@@ -120,7 +124,6 @@ async def run_cam_receiver(
                     if inspect.isawaitable(result):
                         await result
 
-            import inspect
             frame_task = asyncio.create_task(consume())
 
         async def signaling_loop() -> None:
@@ -133,8 +136,10 @@ async def run_cam_receiver(
                         answer = await pc.createAnswer()
                         await pc.setLocalDescription(answer)
                         await outgoing.put(_session_message(pc.localDescription))
-                elif which in {"candidate", "end_of_candidates"}:
+                elif which == "candidate":
                     await pc.addIceCandidate(_message_to_candidate(message))
+                elif which == "end_of_candidates":
+                    continue
                 elif which == "close":
                     break
 
@@ -152,7 +157,7 @@ async def run_cam_receiver(
             await asyncio.sleep(0.1)
             await outgoing.put(None)
             signaling_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
+            with contextlib.suppress(asyncio.CancelledError, grpc.aio.AioRpcError):
                 await signaling_task
             if frame_task is not None:
                 frame_task.cancel()
