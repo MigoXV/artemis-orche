@@ -19,7 +19,7 @@ from artemis_orche.inferencers.cv import FrameRelayTrack, pick_detection_point, 
 from artemis_orche.inferencers.pt import clamp_pitch_yaw, run_pt_stream
 from artemis_orche.protos.pt import pitch_yaw_control_pb2 as pt_pb2
 
-HFOV_DEG = 100.0
+HFOV_DEG = 60.0
 KEY_LEFT = {81, 2424832}
 KEY_UP = {82, 2490368}
 KEY_RIGHT = {83, 2555904}
@@ -36,6 +36,16 @@ class State:
     detection: object | None = None
 
 
+def crosshair_in_box(shape: tuple[int, ...], det) -> bool:
+    if det is None or not det.geometry.HasField("box"):
+        return False
+    h, w = shape[:2]
+    cx, cy = w // 2, h // 2
+    box = det.geometry.box
+    x1, y1, x2, y2 = map(int, [box.x_min, box.y_min, box.x_max, box.y_max])
+    return x1 <= cx <= x2 and y1 <= cy <= y2
+
+
 def track_target(state: State, point: tuple[int, int], shape: tuple[int, ...]) -> tuple[float, float]:
     h, w = shape[:2]
     hfov = np.deg2rad(HFOV_DEG)
@@ -47,6 +57,33 @@ def track_target(state: State, point: tuple[int, int], shape: tuple[int, ...]) -
     base_pitch = state.feedback.state.pitch.position_rad if state.feedback else state.pitch
     base_yaw = state.feedback.state.yaw.position_rad if state.feedback else state.yaw
     return clamp_pitch_yaw(base_pitch - pitch_off + state.bias_pitch, base_yaw - yaw_off + state.bias_yaw)
+
+
+def draw_detections(image, reply) -> None:
+    if reply is None:
+        return
+    for det in reply.detections:
+        anchor: tuple[int, int] | None = None
+        if det.geometry.HasField("box"):
+            box = det.geometry.box
+            x1, y1, x2, y2 = map(int, [box.x_min, box.y_min, box.x_max, box.y_max])
+            center = ((x1 + x2) // 2, (y1 + y2) // 2)
+            cv2.rectangle(image, (x1, y1), (x2, y2), (0, 0, 255), 2)
+            cv2.circle(image, center, 6, (0, 255, 255), -1)
+            anchor = (x1, max(20, y1 - 8))
+        elif det.geometry.HasField("point"):
+            px, py = int(det.geometry.point.x), int(det.geometry.point.y)
+            cv2.circle(image, (px, py), 8, (0, 0, 255), -1)
+            cv2.circle(image, (px, py), 10, (255, 255, 255), 2)
+            anchor = (px + 12, max(20, py - 8))
+        elif det.geometry.HasField("circle"):
+            cx, cy = int(det.geometry.circle.center.x), int(det.geometry.circle.center.y)
+            radius = max(1, int(det.geometry.circle.radius))
+            cv2.circle(image, (cx, cy), radius, (0, 0, 255), 2)
+            cv2.circle(image, (cx, cy), 6, (0, 255, 255), -1)
+            anchor = (cx + radius + 8, max(20, cy - 8))
+        if anchor is not None:
+            cv2.putText(image, f"{det.class_name} {det.score:.2f}", anchor, cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 1)
 
 
 async def run(cam_addr: str, cv_addr: str, pt_addr: str, send_hz: float, step_deg: float, score_threshold: float) -> None:
@@ -67,10 +104,9 @@ async def run(cam_addr: str, cv_addr: str, pt_addr: str, send_hz: float, step_de
         await relay.push_frame(image, getattr(on_frame, "frame_id", 0))
         on_frame.frame_id = getattr(on_frame, "frame_id", 0) + 1
         point, det = pick_detection_point(state.detection)
-        if point:
+        if point and not crosshair_in_box(image.shape, det):
             state.pitch, state.yaw = track_target(state, point, image.shape)
-            cv2.circle(image, point, 10, (0, 0, 255), -1)
-            cv2.putText(image, f"{det.class_name} {det.score:.2f}", (point[0] + 12, point[1] - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 1)
+        draw_detections(image, state.detection)
         h, w = image.shape[:2]
         cv2.line(image, (w // 2 - 16, h // 2), (w // 2 + 16, h // 2), (255, 0, 0), 2)
         cv2.line(image, (w // 2, h // 2 - 16), (w // 2, h // 2 + 16), (255, 0, 0), 2)
