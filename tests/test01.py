@@ -191,10 +191,10 @@ def apply_key_to_target(state: SharedState, key_code: int, step_rad: float) -> N
     yaw = state.target_yaw_rad
 
     if key_code in KEY_LEFT:
-        yaw -= step_rad
+        yaw += step_rad
         state.last_key = "left"
     elif key_code in KEY_RIGHT:
-        yaw += step_rad
+        yaw -= step_rad
         state.last_key = "right"
     elif key_code in KEY_UP:
         pitch += step_rad
