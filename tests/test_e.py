@@ -26,9 +26,9 @@ if str(SRC_ROOT) not in sys.path:
 
 from artemis_orche.protos.cam import signaling_pb2 as cam_pb2
 from artemis_orche.protos.cam import signaling_pb2_grpc as cam_pb2_grpc
-from artemis_orche.protos.cv import common_pb2 as cv_common_pb2
-from artemis_orche.protos.cv import webrtc_detector_pb2 as cv_pb2
-from artemis_orche.protos.cv import webrtc_detector_pb2_grpc as cv_pb2_grpc
+from artemis_orche.protos.cv import common_pb2 as cve_common_pb2
+from artemis_orche.protos.cv import webrtc_detector_pb2 as cve_pb2
+from artemis_orche.protos.cv import webrtc_detector_pb2_grpc as cve_pb2_grpc
 from artemis_orche.protos.pt import pitch_yaw_control_pb2 as pt_pb2
 from artemis_orche.protos.pt import pitch_yaw_control_pb2_grpc as pt_pb2_grpc
 
@@ -63,18 +63,18 @@ class SharedState:
     feedback: pt_pb2.PitchYawFeedback | None = None
     command_index: int = 0
     feedback_index: int = 0
-    latest_detection: cv_pb2.StreamDetectionsReply | None = None
+    latest_detection: cve_pb2.StreamDetectionsReply | None = None
     latest_detection_at: float = 0.0
     cam_frame_id: int = 0
     last_tracking_frame_id: int = -1
     pt_status: str = "idle"
     cam_status: str = "idle"
-    cv_status: str = "idle"
+    cve_status: str = "idle"
     last_key: str = "none"
     last_frame_at: float = 0.0
     pt_error: str = ""
     cam_error: str = ""
-    cv_error: str = ""
+    cve_error: str = ""
     track_enabled: bool = True
     stop_event: asyncio.Event = field(default_factory=asyncio.Event)
 
@@ -285,21 +285,21 @@ def draw_crosshair(image: np.ndarray) -> None:
 
 
 def pick_detection_point(
-    reply: cv_pb2.StreamDetectionsReply | None,
-) -> tuple[tuple[int, int] | None, cv_common_pb2.Detection | None]:
+    reply: cve_pb2.StreamDetectionsReply | None,
+) -> tuple[tuple[int, int] | None, cve_common_pb2.Detection | None]:
     if reply is None or not reply.detections:
         return None, None
 
     best = max(reply.detections, key=lambda det: det.score)
     geom = best.geometry
-    if geom.HasField("point"):
-        return (int(geom.point.x), int(geom.point.y)), best
-    if geom.HasField("circle"):
-        return (int(geom.circle.center.x), int(geom.circle.center.y)), best
     if geom.HasField("box"):
         cx = int((geom.box.x_min + geom.box.x_max) * 0.5)
         cy = int((geom.box.y_min + geom.box.y_max) * 0.5)
         return (cx, cy), best
+    if geom.HasField("point"):
+        return (int(geom.point.x), int(geom.point.y)), best
+    if geom.HasField("circle"):
+        return (int(geom.circle.center.x), int(geom.circle.center.y)), best
     return None, best
 
 
@@ -334,7 +334,7 @@ def compute_tracking_target(
 def overlay_status(
     image: np.ndarray,
     state: SharedState,
-    display_reply: cv_pb2.StreamDetectionsReply | None,
+    display_reply: cve_pb2.StreamDetectionsReply | None,
     sync_status: str,
 ) -> np.ndarray:
     rendered = image.copy()
@@ -372,7 +372,7 @@ def overlay_status(
             f"manual bias pitch={format_deg(state.manual_pitch_bias_rad)} deg "
             f"yaw={format_deg(state.manual_yaw_bias_rad)} deg"
         ),
-        f"pt={state.pt_status} cam={state.cam_status} cv={state.cv_status} sync={sync_status}",
+        f"pt={state.pt_status} cam={state.cam_status} cve={state.cve_status} sync={sync_status}",
     ]
     if state.feedback is not None:
         lines.append(
@@ -386,8 +386,8 @@ def overlay_status(
         lines.append(f"pt_error={state.pt_error}")
     if state.cam_error:
         lines.append(f"cam_error={state.cam_error}")
-    if state.cv_error:
-        lines.append(f"cv_error={state.cv_error}")
+    if state.cve_error:
+        lines.append(f"cve_error={state.cve_error}")
 
     y = 28
     for line in lines:
@@ -420,19 +420,19 @@ async def run_pt_client(pt_address: str, state: SharedState, send_hz: float) -> 
                 break
 
 
-async def run_cv_client(
-    cv_address: str,
+async def run_cve_client(
+    cve_address: str,
     relay_track: FrameRelayTrack,
     state: SharedState,
     score_threshold: float,
 ) -> None:
-    channel = grpc.aio.insecure_channel(cv_address)
-    stub = cv_pb2_grpc.WebRtcDetectorEngineStub(channel)
-    state.cv_status = "connecting"
+    channel = grpc.aio.insecure_channel(cve_address)
+    stub = cve_pb2_grpc.WebRtcDetectorEngineStub(channel)
+    state.cve_status = "connecting"
 
     reply = await stub.CreateStream(
-        cv_pb2.CreateStreamRequest(
-            config=cv_common_pb2.StreamConfig(
+        cve_pb2.CreateStreamRequest(
+            config=cve_common_pb2.StreamConfig(
                 video_codec="vp8",
                 score_threshold=score_threshold,
             )
@@ -451,9 +451,9 @@ async def run_cv_client(
             await asyncio.sleep(0.1)
 
         update_reply = await stub.UpdateStream(
-            cv_pb2.StreamSignal(
+            cve_pb2.StreamSignal(
                 stream_id=reply.stream_id,
-                answer=cv_pb2.SessionDescription(
+                answer=cve_pb2.SessionDescription(
                     type=pc.localDescription.type,
                     sdp=pc.localDescription.sdp,
                 ),
@@ -469,13 +469,16 @@ async def run_cv_client(
                 )
             )
 
-        state.cv_status = "streaming"
+        state.cve_status = "streaming"
         async for det_reply in stub.StreamDetections(
-            cv_pb2.StreamDetectionsRequest(stream_id=reply.stream_id)
+            cve_pb2.StreamDetectionsRequest(stream_id=reply.stream_id)
         ):
             if det_reply.detections:
                 state.latest_detection = det_reply
                 state.latest_detection_at = time.monotonic()
+    except Exception as exc:
+        state.cve_error = repr(exc)
+        raise
     finally:
         await relay_track.stop_track()
         await pc.close()
@@ -621,8 +624,8 @@ async def run_combined_client(
     cam_port: int,
     pt_host: str,
     pt_port: int,
-    cv_host: str,
-    cv_port: int,
+    cve_host: str,
+    cve_port: int,
     send_hz: float,
     key_step_deg: float,
     score_threshold: float,
@@ -635,12 +638,12 @@ async def run_combined_client(
         run_cam_client(f"{cam_host}:{cam_port}", relay_track, state, key_step_rad)
     )
     pt_task = asyncio.create_task(run_pt_client(f"{pt_host}:{pt_port}", state, send_hz))
-    cv_task = asyncio.create_task(
-        run_cv_client(f"{cv_host}:{cv_port}", relay_track, state, score_threshold)
+    cve_task = asyncio.create_task(
+        run_cve_client(f"{cve_host}:{cve_port}", relay_track, state, score_threshold)
     )
 
     done, pending = await asyncio.wait(
-        {cam_task, pt_task, cv_task},
+        {cam_task, pt_task, cve_task},
         return_when=asyncio.FIRST_EXCEPTION,
     )
 
@@ -661,14 +664,14 @@ async def run_combined_client(
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Preview cam, run CV detection, and track detections with PT.",
+        description="Preview cam, run CVE detection, and track detections with PT.",
     )
     parser.add_argument("--cam-host", default="192.168.1.26")
     parser.add_argument("--cam-port", type=int, default=50051)
     parser.add_argument("--pt-host", default="192.168.1.26")
     parser.add_argument("--pt-port", type=int, default=50052)
-    parser.add_argument("--cv-host", default="192.168.1.24")
-    parser.add_argument("--cv-port", type=int, default=40001)
+    parser.add_argument("--cve-host", default="192.168.1.24")
+    parser.add_argument("--cve-port", type=int, default=50051)
     parser.add_argument("--send-hz", type=float, default=20.0)
     parser.add_argument("--key-step-deg", type=float, default=1.5)
     parser.add_argument("--score-threshold", type=float, default=0.0)
@@ -683,8 +686,8 @@ def main() -> None:
             cam_port=args.cam_port,
             pt_host=args.pt_host,
             pt_port=args.pt_port,
-            cv_host=args.cv_host,
-            cv_port=args.cv_port,
+            cve_host=args.cve_host,
+            cve_port=args.cve_port,
             send_hz=args.send_hz,
             key_step_deg=args.key_step_deg,
             score_threshold=args.score_threshold,
