@@ -1,0 +1,70 @@
+syntax = "proto3";
+
+package artemis_pt.proto.v1;
+
+enum ControlMode {
+  CONTROL_MODE_UNSPECIFIED = 0;
+  CONTROL_MODE_POSITION = 1;
+  CONTROL_MODE_VELOCITY = 2;
+  CONTROL_MODE_CURRENT = 3;
+  CONTROL_MODE_CURRENT_BASED_POSITION = 4;
+}
+
+message PositionCommand {
+  double pitch_rad = 1;
+  double yaw_rad = 2;
+}
+
+message VelocityCommand {
+  double pitch_rad_per_sec = 1;
+  double yaw_rad_per_sec = 2;
+}
+
+message CurrentCommand {
+  double pitch_current = 1;
+  double yaw_current = 2;
+}
+
+message CurrentBasedPositionCommand {
+  double pitch_rad = 1;
+  double yaw_rad = 2;
+  double pitch_current_limit = 3;
+  double yaw_current_limit = 4;
+}
+
+message PitchYawCommand {
+  int64 timestamp_ns = 1;
+  ControlMode mode = 2;
+  oneof command {
+    PositionCommand position = 3;
+    VelocityCommand velocity = 4;
+    CurrentCommand current = 5;
+    CurrentBasedPositionCommand current_based_position = 6;
+  }
+}
+
+message MotorState {
+  double position_rad = 1;
+  double velocity_rad_per_sec = 2;
+  double current = 3;
+  double voltage = 4;
+  double temperature = 5;
+}
+
+message PitchYawState {
+  int64 timestamp_ns = 1;
+  ControlMode active_mode = 2;
+  MotorState pitch = 3;
+  MotorState yaw = 4;
+}
+
+message PitchYawFeedback {
+  PitchYawState state = 1;
+  bool pitch_out_of_range = 2;
+  bool is_faulted = 3;
+  string last_error = 4;
+}
+
+service PitchYawControlService {
+  rpc StreamControl(stream PitchYawCommand) returns (stream PitchYawFeedback);
+}

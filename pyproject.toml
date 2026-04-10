@@ -12,6 +12,7 @@ dependencies = [
     "grpcio (>=1.78.0,<2.0.0)",
     "grpcio-tools (>=1.78.0,<2.0.0)",
     "protobuf (>=6.31.1,<7.0.0)",
+    "mypy-protobuf (>=5.0.0,<6.0.0)",
 ]
 
 [tool.poetry]
